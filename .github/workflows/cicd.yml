@@ -1,6 +1,7 @@
 name: build and test
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -65,33 +66,12 @@ jobs:
 
   deploy:
     needs: [build-app, build-infrastructure]
-    if: github.ref == 'refs/heads/main'
     # environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    # env:
-    #   # AZURE_RESOURCE_GROUP: mm-ghshr-uks-prod-rg
-    #   # AZURE_WEBAPP_NAME: mm-ghshr-uks-prod-app
-    #   # AZURE_WORKER_APP_NAME: mm-ghshr-uks-prod-worker
-    #   # ENTRA_SECRET_NAME: ${{ vars.ENTRA_SECRET_NAME }}
-    #   # GITHUB_TOKEN_SECRET_NAME: ${{ vars.GITHUB_TOKEN_SECRET_NAME }}
-    #   # DATA_PROTECTION_KEY_NAME: ${{ vars.DATA_PROTECTION_KEY_NAME }}
-    #   ENTRA_TENANT_ID: ${{ secrets.ENTRA_TENANT_ID }}
-    #   ENTRA_CLIENT_ID: ${{ secrets.ENTRA_CLIENT_ID }}
-    #   ENTRA_API_AUDIENCE: ${{ secrets.ENTRA_API_AUDIENCE }}
-    #   ENTRA_READ_ONLY_GROUP_ID: ${{ vars.ENTRA_READ_ONLY_GROUP_ID }}
-    #   ENTRA_OPERATOR_GROUP_ID: ${{ vars.ENTRA_OPERATOR_GROUP_ID }}
-    #   GITHUB_ORGANIZATION: "Miekki-Org"
-    #   GITHUB_RUNNER_GROUP_ID: 1
-    #   # RUNNER_LABEL: ${{ vars.RUNNER_LABEL || 'linux-dotnet' }}
-    #   # APP_SERVICE_SKU: ${{ vars.APP_SERVICE_SKU || 'B2' }}
-    #   # VMSS_VM_SIZE: ${{ vars.VMSS_VM_SIZE || 'Standard_D2s_v5' }}
-    #   VMSS_IMAGE_ID: ${{ vars.VMSS_IMAGE_ID }}
-    #   VMSS_SUBNET_ID: ${{ vars.VMSS_SUBNET_ID }}
-    #   # VMSS_ADMIN_USERNAME: ${{ vars.VMSS_ADMIN_USERNAME || 'runneradmin' }}
-    #   VMSS_ADMIN_SSH_PUBLIC_KEY: ${{ secrets.VMSS_ADMIN_SSH_PUBLIC_KEY }}
+
     steps:
       - uses: actions/checkout@v7.0.1
 
