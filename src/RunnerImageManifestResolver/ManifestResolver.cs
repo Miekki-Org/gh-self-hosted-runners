@@ -295,6 +295,19 @@ public static partial class ManifestResolver
                 $"Unable to query approved package '{package}': {standardError.Trim()}");
         }
 
+        return ParseAptVersions(
+            standardOutput,
+            repository,
+            ubuntuCodename,
+            "/etc/apt/apt-mirrors.txt");
+    }
+
+    internal static IReadOnlyList<string> ParseAptVersions(
+        string standardOutput,
+        JsonElement repository,
+        string ubuntuCodename,
+        string aptMirrorListPath)
+    {
         var uris = repository.TryGetProperty("uris", out var uriArray)
             ? uriArray.EnumerateArray().Select(value => value.GetString()!.TrimEnd('/')).ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(
@@ -308,6 +321,7 @@ public static partial class ManifestResolver
             .ToHashSet(StringComparer.Ordinal);
         var versions = new List<string>();
         string? currentVersion = null;
+        bool? mirrorListIsApproved = null;
         foreach (var line in standardOutput.Split('\n'))
         {
             var versionMatch = AptVersionLinePattern().Match(line);
@@ -322,7 +336,12 @@ public static partial class ManifestResolver
                 || !int.TryParse(source[0], out _)
                 || currentVersion is null
                 || !Uri.TryCreate(source[1], UriKind.Absolute, out var sourceUri)
-                || !uris.Contains(sourceUri.GetLeftPart(UriPartial.Path).TrimEnd('/')))
+                || !IsApprovedAptSourceUri(
+                    source[1],
+                    sourceUri,
+                    uris,
+                    aptMirrorListPath,
+                    ref mirrorListIsApproved))
             {
                 continue;
             }
@@ -337,6 +356,64 @@ public static partial class ManifestResolver
         }
 
         return versions;
+    }
+
+    private static bool IsApprovedAptSourceUri(
+        string source,
+        Uri sourceUri,
+        HashSet<string> approvedUris,
+        string aptMirrorListPath,
+        ref bool? mirrorListIsApproved)
+    {
+        if (approvedUris.Contains(sourceUri.GetLeftPart(UriPartial.Path).TrimEnd('/')))
+        {
+            return true;
+        }
+
+        var mirrorListUri = $"mirror+file:{Path.GetFullPath(aptMirrorListPath)}";
+        if (!string.Equals(source, mirrorListUri, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (mirrorListIsApproved is null)
+        {
+            var mirrorUris = new List<string>();
+            foreach (var line in File.ReadLines(aptMirrorListPath))
+            {
+                var entry = line.Split('#', 2)[0]
+                    .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                    .FirstOrDefault();
+                if (entry is null)
+                {
+                    continue;
+                }
+
+                if (!Uri.TryCreate(entry, UriKind.Absolute, out var mirrorUri)
+                    || mirrorUri.Scheme is not ("http" or "https"))
+                {
+                    throw new InvalidDataException("The APT mirror list contains an invalid mirror URI.");
+                }
+
+                mirrorUris.Add(mirrorUri.GetLeftPart(UriPartial.Path).TrimEnd('/'));
+            }
+
+            if (mirrorUris.Count == 0)
+            {
+                throw new InvalidDataException("The APT mirror list contains no mirror URIs.");
+            }
+
+            var unapprovedMirror = mirrorUris.FirstOrDefault(uri => !approvedUris.Contains(uri));
+            if (unapprovedMirror is not null)
+            {
+                throw new InvalidDataException(
+                    $"The APT mirror list contains an unapproved mirror URI '{unapprovedMirror}'.");
+            }
+
+            mirrorListIsApproved = true;
+        }
+
+        return mirrorListIsApproved.Value;
     }
 
     private static async Task<(string Version, string Sha256)> ResolveRunnerAsync(

@@ -15,7 +15,9 @@
       "uris": [
         "http://archive.ubuntu.com/ubuntu",
         "http://azure.archive.ubuntu.com/ubuntu",
-        "http://security.ubuntu.com/ubuntu"
+        "http://security.ubuntu.com/ubuntu",
+        "https://archive.ubuntu.com/ubuntu",
+        "https://security.ubuntu.com/ubuntu"
       ],
       "suites": [
         "{ubuntuCodename}",

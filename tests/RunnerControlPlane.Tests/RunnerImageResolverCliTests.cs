@@ -147,6 +147,70 @@ public sealed class RunnerImageResolverCliTests
         }
     }
 
+    [Fact]
+    public async Task AptMirrorListSourceResolvesOnlyWhenEveryMirrorIsApproved()
+    {
+        var mirrorListPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.txt");
+        var unapprovedMirrorListPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(
+            mirrorListPath,
+            """
+            http://azure.archive.ubuntu.com/ubuntu/ priority:1
+            https://archive.ubuntu.com/ubuntu/ priority:2
+            https://security.ubuntu.com/ubuntu/ priority:3
+            """);
+        using var repository = JsonDocument.Parse(
+            """
+            {
+              "uris": [
+                "http://azure.archive.ubuntu.com/ubuntu",
+                "https://archive.ubuntu.com/ubuntu",
+                "https://security.ubuntu.com/ubuntu"
+              ],
+              "suites": ["resolute", "resolute-updates", "resolute-security"],
+              "components": ["main", "universe"]
+            }
+            """);
+        var policy = $"""
+            curl:
+              Installed: 8.18.0-1ubuntu2.8
+              Candidate: 8.18.0-1ubuntu2.8
+              Version table:
+             *** 8.18.0-1ubuntu2.8 500
+                    500 mirror+file:{mirrorListPath} resolute/main amd64 Packages
+            """;
+
+        try
+        {
+            var versions = ManifestResolver.ParseAptVersions(
+                policy,
+                repository.RootElement,
+                "resolute",
+                mirrorListPath);
+
+            Assert.Equal(["8.18.0-1ubuntu2.8"], versions);
+
+            await File.WriteAllTextAsync(
+                unapprovedMirrorListPath,
+                """
+                http://azure.archive.ubuntu.com/ubuntu/ priority:1
+                https://unapproved.example/ubuntu/ priority:2
+                """);
+
+            Assert.Throws<InvalidDataException>(() =>
+                ManifestResolver.ParseAptVersions(
+                    policy.Replace(mirrorListPath, unapprovedMirrorListPath, StringComparison.Ordinal),
+                    repository.RootElement,
+                    "resolute",
+                    unapprovedMirrorListPath));
+        }
+        finally
+        {
+            File.Delete(mirrorListPath);
+            File.Delete(unapprovedMirrorListPath);
+        }
+    }
+
     private static async Task<string> ResolveAsync()
     {
         using var output = new StringWriter();

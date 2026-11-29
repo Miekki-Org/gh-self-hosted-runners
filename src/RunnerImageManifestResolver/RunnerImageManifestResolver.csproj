@@ -11,4 +11,8 @@
     <ProjectReference Include="..\RunnerControlPlane\RunnerControlPlane.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="RunnerControlPlane.Tests" />
+  </ItemGroup>
+
 </Project>
