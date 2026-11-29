@@ -313,6 +313,9 @@ public static partial class ManifestResolver
             : new HashSet<string>(
                 [repository.GetProperty("uri").GetString()!.TrimEnd('/')],
                 StringComparer.Ordinal);
+        var uriPatterns = repository.TryGetProperty("uriPatterns", out var uriPatternArray)
+            ? uriPatternArray.EnumerateArray().Select(value => value.GetString()!).ToArray()
+            : [];
         var suites = repository.GetProperty("suites").EnumerateArray()
             .Select(value => value.GetString()!.Replace("{ubuntuCodename}", ubuntuCodename, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
@@ -340,6 +343,7 @@ public static partial class ManifestResolver
                     source[1],
                     sourceUri,
                     uris,
+                    uriPatterns,
                     aptMirrorListPath,
                     ref mirrorListIsApproved))
             {
@@ -362,10 +366,11 @@ public static partial class ManifestResolver
         string source,
         Uri sourceUri,
         HashSet<string> approvedUris,
+        IReadOnlyList<string> approvedUriPatterns,
         string aptMirrorListPath,
         ref bool? mirrorListIsApproved)
     {
-        if (approvedUris.Contains(sourceUri.GetLeftPart(UriPartial.Path).TrimEnd('/')))
+        if (IsApprovedRepositoryUri(sourceUri, approvedUris, approvedUriPatterns))
         {
             return true;
         }
@@ -390,7 +395,11 @@ public static partial class ManifestResolver
                 }
 
                 if (!Uri.TryCreate(entry, UriKind.Absolute, out var mirrorUri)
-                    || mirrorUri.Scheme is not ("http" or "https"))
+                    || mirrorUri.Scheme is not ("http" or "https")
+                    || !mirrorUri.IsDefaultPort
+                    || !string.IsNullOrEmpty(mirrorUri.UserInfo)
+                    || !string.IsNullOrEmpty(mirrorUri.Query)
+                    || !string.IsNullOrEmpty(mirrorUri.Fragment))
                 {
                     throw new InvalidDataException("The APT mirror list contains an invalid mirror URI.");
                 }
@@ -403,7 +412,9 @@ public static partial class ManifestResolver
                 throw new InvalidDataException("The APT mirror list contains no mirror URIs.");
             }
 
-            var unapprovedMirror = mirrorUris.FirstOrDefault(uri => !approvedUris.Contains(uri));
+            var unapprovedMirror = mirrorUris.FirstOrDefault(uri =>
+                !Uri.TryCreate(uri, UriKind.Absolute, out var mirrorUri)
+                || !IsApprovedRepositoryUri(mirrorUri, approvedUris, approvedUriPatterns));
             if (unapprovedMirror is not null)
             {
                 throw new InvalidDataException(
@@ -414,6 +425,60 @@ public static partial class ManifestResolver
         }
 
         return mirrorListIsApproved.Value;
+    }
+
+    private static bool IsApprovedRepositoryUri(
+        Uri uri,
+        HashSet<string> approvedUris,
+        IReadOnlyList<string> approvedUriPatterns)
+    {
+        if (approvedUris.Contains(uri.GetLeftPart(UriPartial.Path).TrimEnd('/')))
+        {
+            return true;
+        }
+
+        foreach (var pattern in approvedUriPatterns)
+        {
+            const string wildcardPrefix = "://*.";
+            var wildcardIndex = pattern.IndexOf(wildcardPrefix, StringComparison.Ordinal);
+            if (wildcardIndex <= 0)
+            {
+                throw new InvalidDataException(
+                    $"Approved repository URI pattern '{pattern}' must use the form '<http-or-https>://*.example.com/path'.");
+            }
+
+            var pathIndex = pattern.IndexOf('/', wildcardIndex + wildcardPrefix.Length);
+            if (pathIndex <= wildcardIndex + wildcardPrefix.Length
+                || pattern.IndexOfAny(['?', '#'], pathIndex) >= 0)
+            {
+                throw new InvalidDataException(
+                    $"Approved repository URI pattern '{pattern}' must use the form '<http-or-https>://*.example.com/path'.");
+            }
+
+            var scheme = pattern[..wildcardIndex];
+            var hostSuffix = pattern[(wildcardIndex + wildcardPrefix.Length)..pathIndex];
+            var path = pattern[pathIndex..].TrimEnd('/');
+            if (Uri.CheckHostName(hostSuffix) != UriHostNameType.Dns
+                || path.Length == 0
+                || (scheme is not ("http" or "https")))
+            {
+                throw new InvalidDataException($"Approved repository URI pattern '{pattern}' is invalid.");
+            }
+
+            if (uri.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase)
+                && uri.IsDefaultPort
+                && string.IsNullOrEmpty(uri.UserInfo)
+                && string.IsNullOrEmpty(uri.Query)
+                && string.IsNullOrEmpty(uri.Fragment)
+                && Uri.CheckHostName(uri.Host) == UriHostNameType.Dns
+                && uri.Host.EndsWith($".{hostSuffix}", StringComparison.OrdinalIgnoreCase)
+                && uri.AbsolutePath.TrimEnd('/').Equals(path, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static async Task<(string Version, string Sha256)> ResolveRunnerAsync(

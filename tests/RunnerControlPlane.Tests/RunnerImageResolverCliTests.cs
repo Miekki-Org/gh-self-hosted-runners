@@ -158,6 +158,7 @@ public sealed class RunnerImageResolverCliTests
             http://azure.archive.ubuntu.com/ubuntu/ priority:1
             https://archive.ubuntu.com/ubuntu/ priority:2
             https://security.ubuntu.com/ubuntu/ priority:3
+            http://us-west-2.ec2.archive.ubuntu.com/ubuntu/ priority:4
             """);
         using var repository = JsonDocument.Parse(
             """
@@ -167,6 +168,7 @@ public sealed class RunnerImageResolverCliTests
                 "https://archive.ubuntu.com/ubuntu",
                 "https://security.ubuntu.com/ubuntu"
               ],
+              "uriPatterns": ["http://*.ec2.archive.ubuntu.com/ubuntu"],
               "suites": ["resolute", "resolute-updates", "resolute-security"],
               "components": ["main", "universe"]
             }
@@ -194,7 +196,7 @@ public sealed class RunnerImageResolverCliTests
                 unapprovedMirrorListPath,
                 """
                 http://azure.archive.ubuntu.com/ubuntu/ priority:1
-                https://unapproved.example/ubuntu/ priority:2
+                http://us-west-2.ec2.archive.ubuntu.com.attacker/ubuntu/ priority:2
                 """);
 
             Assert.Throws<InvalidDataException>(() =>

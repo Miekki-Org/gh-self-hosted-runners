@@ -19,6 +19,9 @@
         "https://archive.ubuntu.com/ubuntu",
         "https://security.ubuntu.com/ubuntu"
       ],
+      "uriPatterns": [
+        "http://*.ec2.archive.ubuntu.com/ubuntu"
+      ],
       "suites": [
         "{ubuntuCodename}",
         "{ubuntuCodename}-updates",
