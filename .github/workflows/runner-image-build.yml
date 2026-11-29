@@ -37,6 +37,35 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Check workload token claims
+        env:
+          WORKLOAD_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          API_SCOPE: ${{ secrets.RUNNER_IMAGE_API_SCOPE }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess
+
+          token = subprocess.check_output([
+              'az', 'account', 'get-access-token', '--scope', os.environ['API_SCOPE'],
+              '--query', 'accessToken', '-o', 'tsv'
+          ], text=True).strip()
+          payload = token.split('.')[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+          expected = os.environ['WORKLOAD_CLIENT_ID'].lower()
+          checks = {
+              'idtyp is app': claims.get('idtyp') == 'app',
+              'scp absent': 'scp' not in claims,
+              'client ID matches': expected in [
+                  str(claims.get('azp', '')).lower(),
+                  str(claims.get('appid', '')).lower()
+              ],
+          }
+          for name, result in checks.items():
+              print(f'{name}: {result}')
+          if not all(checks.values()):
+              raise SystemExit(1)
+          PY
+
       - name: Register resolved build
         id: register
         env:
@@ -50,9 +79,12 @@ jobs:
 
           if [[ ! "$AZURE_SUBSCRIPTION_ID" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] ||
              [[ ! "$AZURE_RESOURCE_GROUP" =~ ^[a-zA-Z0-9_().-]{1,90}$ || "$AZURE_RESOURCE_GROUP" == *. ]] ||
-             [[ ! "$AZURE_WEBAPP_NAME" =~ ^[a-zA-Z0-9-]{1,60}$ ]] ||
-             [[ -z "$RUNNER_IMAGE_API_SCOPE" ]]; then
-            echo "::error::Azure resource settings and the control-plane API scope must be valid and nonempty."
+             [[ ! "$AZURE_WEBAPP_NAME" =~ ^[a-zA-Z0-9-]{1,60}$ ]]; then
+            echo "::error::Azure resource settings must be valid and nonempty."
+            exit 1
+          fi
+          if [[ -z "$RUNNER_IMAGE_API_SCOPE" || "$RUNNER_IMAGE_API_SCOPE" != */.default ]]; then
+            echo "::error::RUNNER_IMAGE_API_SCOPE must be the API resource application ID URI ending in /.default (for example, api://<API_CLIENT_ID>/.default)."
             exit 1
           fi
 
