@@ -1,0 +1,8 @@
+az login
+
+
+az stack sub create --name ghshr-prod --location uksouth --template-file main.bicep --parameters main.bicepparam --deny-settings-mode None --action-on-unmanage detachAll
+
+# To generate ssh keys for the VMSS admin user
+# ssh-keygen -t rsa -b 4096 -f ~/.ssh/ghshr_vmss
+# cat ~/.ssh/ghshr_vmss.pub
