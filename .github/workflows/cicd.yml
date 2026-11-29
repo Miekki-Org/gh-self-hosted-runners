@@ -137,13 +137,19 @@ jobs:
 
           app_url="$(jq -er '.appUrl.value // .appUrl' "$RUNNER_TEMP/infra-outputs.json")"
           worker_url="$(jq -er '.workerUrl.value // .workerUrl' "$RUNNER_TEMP/infra-outputs.json")"
+          resource_group_name="$(jq -er '.resourceGroupName.value // .resourceGroupName' "$RUNNER_TEMP/infra-outputs.json")"
+          web_app_name="$(jq -er '.webAppName.value // .webAppName' "$RUNNER_TEMP/infra-outputs.json")"
+          worker_app_name="$(jq -er '.workerAppName.value // .workerAppName' "$RUNNER_TEMP/infra-outputs.json")"
           [[ "$app_url" =~ ^https://[A-Za-z0-9.-]+\.azurewebsites\.net/?$ ]] || { echo "::error::Infrastructure returned an invalid app URL."; exit 1; }
           [[ "$worker_url" =~ ^https://[A-Za-z0-9.-]+\.azurewebsites\.net/?$ ]] || { echo "::error::Infrastructure returned an invalid worker URL."; exit 1; }
+          [[ "$resource_group_name" =~ ^[A-Za-z0-9_().-]{1,90}$ && "$resource_group_name" != *. ]] || { echo "::error::Infrastructure returned an invalid resource group name."; exit 1; }
+          [[ "$web_app_name" =~ ^[A-Za-z0-9-]{1,60}$ && "$worker_app_name" =~ ^[A-Za-z0-9-]{1,60}$ ]] || { echo "::error::Infrastructure returned invalid app names."; exit 1; }
+          [[ "$(printf '%s' "$web_app_name" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$worker_app_name" | tr '[:upper:]' '[:lower:]')" ]] || { echo "::error::Infrastructure returned identical app names."; exit 1; }
           echo "app_url=$app_url" >> "$GITHUB_OUTPUT"
           echo "worker_url=$worker_url" >> "$GITHUB_OUTPUT"
-          echo "AZURE_RESOURCE_GROUP=$resourceGroupName" >> "$GITHUB_OUTPUT"
-          echo "AZURE_WEBAPP_NAME=$webAppName" >> "$GITHUB_OUTPUT"
-          echo "AZURE_WORKER_APP_NAME=$workerAppName" >> "$GITHUB_OUTPUT"
+          echo "AZURE_RESOURCE_GROUP=$resource_group_name" >> "$GITHUB_ENV"
+          echo "AZURE_WEBAPP_NAME=$web_app_name" >> "$GITHUB_ENV"
+          echo "AZURE_WORKER_APP_NAME=$worker_app_name" >> "$GITHUB_ENV"
 
       - name: Validate deployed resources
         shell: bash
