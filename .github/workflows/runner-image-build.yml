@@ -232,7 +232,8 @@ jobs:
               ;;
           esac
 
-          gallery_image_name="runner-ubuntu-${ubuntu_release//./-}"
+          # Azure Image Builder appends a timestamp and GUID to this name for the gallery version.
+          gallery_image_name="runner-${ubuntu_release//./}"
           if ! az sig show \
             --subscription "$AZURE_SUBSCRIPTION_ID" \
             --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
@@ -402,6 +403,14 @@ jobs:
             az rest --method delete --url "$template_url" --only-show-errors >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
+
+          if ! az provider register \
+            --namespace Microsoft.VirtualMachineImages \
+            --wait \
+            --only-show-errors; then
+            report_result false "Azure subscription provider Microsoft.VirtualMachineImages registration failed."
+            exit 1
+          fi
 
           build_failure="Azure Image Builder did not complete successfully."
           if ! az rest --method put --url "$template_url" --body "@$template_file" --only-show-errors >/dev/null; then
