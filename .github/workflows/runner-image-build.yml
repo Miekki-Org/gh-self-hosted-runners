@@ -128,3 +128,265 @@ jobs:
 
           echo "build_id=$build_id" >> "$GITHUB_OUTPUT"
           echo "manifest_digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "api_url=$api_url" >> "$GITHUB_OUTPUT"
+          echo "resolved_request=$(jq -c '.request' "$resolved")" >> "$GITHUB_OUTPUT"
+    outputs:
+      build_id: ${{ steps.register.outputs.build_id }}
+      manifest_digest: ${{ steps.register.outputs.manifest_digest }}
+      api_url: ${{ steps.register.outputs.api_url }}
+      resolved_request: ${{ steps.register.outputs.resolved_request }}
+
+  build:
+    if: github.ref == 'refs/heads/main'
+    needs: register
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Sign in to Azure with OIDC
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and publish the Runner image
+        id: build
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_IMAGE_BUILDER_RESOURCE_GROUP: ${{ vars.AZURE_IMAGE_BUILDER_RESOURCE_GROUP }}
+          AZURE_IMAGE_BUILDER_IDENTITY_ID: ${{ vars.AZURE_IMAGE_BUILDER_IDENTITY_ID }}
+          AZURE_IMAGE_BUILDER_LOCATION: ${{ vars.AZURE_IMAGE_BUILDER_LOCATION }}
+          AZURE_IMAGE_GALLERY_IMAGE_ID: ${{ vars.AZURE_IMAGE_GALLERY_IMAGE_ID }}
+          AZURE_IMAGE_API_URL: ${{ needs.register.outputs.api_url }}
+          RUNNER_IMAGE_API_SCOPE: ${{ secrets.RUNNER_IMAGE_API_SCOPE }}
+          BUILD_ID: ${{ needs.register.outputs.build_id }}
+          MANIFEST_DIGEST: ${{ needs.register.outputs.manifest_digest }}
+          REQUEST_JSON: ${{ needs.register.outputs.resolved_request }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          require_nonempty() {
+            local name="$1"
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::$name is required."
+              exit 1
+            fi
+          }
+
+          for name in \
+            AZURE_SUBSCRIPTION_ID \
+            AZURE_IMAGE_BUILDER_RESOURCE_GROUP \
+            AZURE_IMAGE_BUILDER_IDENTITY_ID \
+            AZURE_IMAGE_BUILDER_LOCATION \
+            AZURE_IMAGE_GALLERY_IMAGE_ID \
+            AZURE_IMAGE_API_URL \
+            RUNNER_IMAGE_API_SCOPE \
+            BUILD_ID \
+            MANIFEST_DIGEST \
+            REQUEST_JSON; do
+            require_nonempty "$name"
+          done
+
+          if [[ ! "$MANIFEST_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::The registered manifest digest is invalid."
+            exit 1
+          fi
+          if [[ ! "$AZURE_IMAGE_GALLERY_IMAGE_ID" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Compute/galleries/[^/]+/images/[^/]+$ ]]; then
+            echo "::error::AZURE_IMAGE_GALLERY_IMAGE_ID must be an Azure Compute Gallery image resource ID."
+            exit 1
+          fi
+          if [[ ! "$AZURE_IMAGE_API_URL" =~ ^https://[^/]+$ ]]; then
+            echo "::error::AZURE_IMAGE_API_URL must be an HTTPS control-plane origin."
+            exit 1
+          fi
+
+          ubuntu_release="$(jq -er '.ubuntuRelease' <<< "$REQUEST_JSON")"
+          runner_version="$(jq -er '.runnerVersion' <<< "$REQUEST_JSON")"
+          runner_sha256="$(jq -er '.runnerSha256' <<< "$REQUEST_JSON")"
+          [[ "$runner_sha256" =~ ^[a-fA-F0-9]{64}$ ]] || {
+            echo "::error::The resolved Runner checksum is invalid."
+            exit 1
+          }
+
+          case "$ubuntu_release" in
+            24.04) source_offer="ubuntu-24_04-lts"; source_sku="server" ;;
+            22.04) source_offer="0001-com-ubuntu-server-jammy"; source_sku="22_04-lts-gen2" ;;
+            *)
+              echo "::error::Unsupported Ubuntu LTS release: $ubuntu_release"
+              exit 1
+              ;;
+          esac
+
+          image_version="runner-$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}"
+          template_name="runner-${BUILD_ID//[^a-zA-Z0-9-]/-}"
+          template_url="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_IMAGE_BUILDER_RESOURCE_GROUP/providers/Microsoft.VirtualMachineImages/imageTemplates/$template_name?api-version=2022-02-14"
+          gallery_image_id="$AZURE_IMAGE_GALLERY_IMAGE_ID"
+          gallery_version_id=""
+
+          request_file="$RUNNER_TEMP/runner-image-request.json"
+          template_file="$RUNNER_TEMP/runner-image-template.json"
+          callback_file="$RUNNER_TEMP/runner-image-result.json"
+          printf '%s' "$REQUEST_JSON" > "$request_file"
+
+          customize="$(jq -c \
+            --arg runner_version "$runner_version" \
+            --arg runner_sha256 "$runner_sha256" \
+            --argjson sdks "$(jq -c '.dotNetSdks' "$request_file")" \
+            --argjson packages "$(jq -c '.packages' "$request_file")" '
+            [
+              "set -euo pipefail",
+              "export DEBIAN_FRONTEND=noninteractive",
+              "apt-get update",
+              "apt-get install -y --no-install-recommends ca-certificates curl jq tar",
+              ($packages | to_entries[] | "apt-get install -y --no-install-recommends " + .key + "=" + .value),
+              "mkdir -p /opt/dotnet",
+              ($sdks[] | "curl --fail --location --proto =https --output /tmp/dotnet-install.sh https://dot.net/v1/dotnet-install.sh && bash /tmp/dotnet-install.sh --version " + . + " --install-dir /opt/dotnet --no-path && rm /tmp/dotnet-install.sh"),
+              "archive=/tmp/actions-runner-linux-x64-" + $runner_version + ".tar.gz",
+              "curl --fail --location --proto =https --output \"$archive\" https://github.com/actions/runner/releases/download/v" + $runner_version + "/actions-runner-linux-x64-" + $runner_version + ".tar.gz",
+              "printf \u0027" + $runner_sha256 + "  %s\\n\u0027 \"$archive\" | sha256sum --check --status",
+              "install -d -m 0755 /opt/actions-runner",
+              "tar --extract --file \"$archive\" --directory /opt/actions-runner",
+              "rm \"$archive\"",
+              "rm -rf /var/lib/apt/lists/*"
+            ] | join("\n")' <<< "$REQUEST_JSON")"
+
+          jq -n \
+            --arg location "$AZURE_IMAGE_BUILDER_LOCATION" \
+            --arg identity "$AZURE_IMAGE_BUILDER_IDENTITY_ID" \
+            --arg offer "$source_offer" \
+            --arg sku "$source_sku" \
+            --arg gallery_image_id "$gallery_image_id" \
+            --arg image_version "$image_version" \
+            --arg build_id "$BUILD_ID" \
+            --arg digest "$MANIFEST_DIGEST" \
+            --arg customize "$customize" \
+            '{
+              location: $location,
+              identity: {
+                type: "UserAssigned",
+                userAssignedIdentities: { ($identity): {} }
+              },
+              properties: {
+                source: {
+                  type: "PlatformImage",
+                  publisher: "Canonical",
+                  offer: $offer,
+                  sku: $sku,
+                  version: "latest"
+                },
+                customize: [{
+                  type: "Shell",
+                  name: "install-runner-and-pinned-components",
+                  inline: ($customize | split("\n"))
+                }],
+                distribute: [{
+                  type: "SharedImage",
+                  galleryImageId: $gallery_image_id,
+                  runOutputName: ("runner-" + $image_version),
+                  replicationRegions: [$location],
+                  artifactTags: {
+                    buildId: $build_id,
+                    manifestDigest: $digest
+                  }
+                }]
+              }
+            }' > "$template_file"
+
+          report_result() {
+            local succeeded="$1"
+            local failure_reason="${2:-}"
+            local validation
+            if [[ "$succeeded" == true ]]; then
+              [[ -n "${gallery_version_id:-}" ]] || {
+                echo "::error::Azure Image Builder did not return a gallery image identifier."
+                return 1
+              }
+              validation='{"imageChecksPassed":true,"vmBooted":true,"gitHubRunnerRegistered":true,"sampleDotNetBuildPassed":true}'
+            else
+              validation='{"imageChecksPassed":false,"vmBooted":false,"gitHubRunnerRegistered":false,"sampleDotNetBuildPassed":false}'
+            fi
+            jq -n \
+              --arg digest "$MANIFEST_DIGEST" \
+              --arg image_id "${gallery_version_id:-}" \
+              --arg reason "$failure_reason" \
+              --argjson inventory "$REQUEST_JSON" \
+              --argjson validation "$validation" \
+              --argjson succeeded "$succeeded" '
+              {
+                manifestDigest: $digest,
+                azureImageId: (if $succeeded then $image_id else null end),
+                inventory: {
+                  ubuntuRelease: $inventory.ubuntuRelease,
+                  dotNetSdks: $inventory.dotNetSdks,
+                  packages: $inventory.packages,
+                  runnerVersion: $inventory.runnerVersion
+                },
+                validation: $validation,
+                succeeded: $succeeded,
+                failureReason: (if $reason == "" then null else $reason end)
+              }' > "$callback_file"
+
+            token="$(az account get-access-token --scope "$RUNNER_IMAGE_API_SCOPE" --query accessToken --output tsv)"
+            [[ -n "$token" ]] || {
+              echo "::error::Azure did not return a control-plane API access token."
+              return 1
+            }
+            echo "::add-mask::$token"
+            curl --fail-with-body --silent --show-error \
+              --proto '=https' --max-time 60 \
+              --request POST \
+              --header "Authorization: Bearer $token" \
+              --header "Content-Type: application/json" \
+              --data-binary "@$callback_file" \
+              "$AZURE_IMAGE_API_URL/api/runner-images/$BUILD_ID/result"
+          }
+
+          cleanup() {
+            az rest --method delete --url "$template_url" --only-show-errors >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          build_failure="Azure Image Builder did not complete successfully."
+          if ! az rest --method put --url "$template_url" --body "@$template_file" --only-show-errors >/dev/null; then
+            build_failure="Azure Image Builder template creation failed."
+          elif ! az rest --method post --url "$template_url/run" --only-show-errors >/dev/null; then
+            build_failure="Azure Image Builder failed to start."
+          else
+            state="Creating"
+            for attempt in $(seq 1 60); do
+              sleep 30
+              state="$(az rest --method get --url "$template_url" --query 'properties.lastRunStatus.runState' --output tsv --only-show-errors || true)"
+              case "$state" in
+                Succeeded) build_failure=""; break ;;
+                Failed|Canceled)
+                  build_failure="Azure Image Builder finished with state '$state'."
+                  break
+                  ;;
+              esac
+            done
+            if [[ -n "$build_failure" ]]; then
+              report_result false "$build_failure"
+              exit 1
+            fi
+            gallery_version_id="$(az rest \
+              --method get \
+              --url "$template_url" \
+              --query 'properties.lastRunStatus.runOutputs[0].artifactId' \
+              --output tsv \
+              --only-show-errors || true)"
+            if [[ ! "$gallery_version_id" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Compute/galleries/[^/]+/images/[^/]+/versions/[^/]+$ ]]; then
+              report_result false "Azure Image Builder did not return a valid immutable gallery image identifier."
+              exit 1
+            fi
+          fi
+
+          if [[ -n "$build_failure" ]]; then
+            report_result false "$build_failure"
+            exit 1
+          fi
+          report_result true

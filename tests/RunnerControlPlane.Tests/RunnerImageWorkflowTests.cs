@@ -206,7 +206,9 @@ public sealed class RunnerImageWorkflowTests
     private static async Task<(int ExitCode, string Output, string Error)> RunAsync(
         JsonObject? app = null, Dictionary<string, string>? overrides = null)
     {
-        var script = Workflow.Split("        run: |\n", StringSplitOptions.None)[^1];
+        var registerStep = Workflow.Split("      - name: Register resolved build\n", StringSplitOptions.None)[1]
+            .Split("    outputs:", StringSplitOptions.None)[0];
+        var script = registerStep.Split("        run: |\n", StringSplitOptions.None)[1];
         script = string.Join('\n', script.Split('\n').Select(line =>
             line.StartsWith("          ", StringComparison.Ordinal) ? line[10..] : line));
         var start = new ProcessStartInfo("bash")
