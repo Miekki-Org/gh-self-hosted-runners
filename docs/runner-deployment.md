@@ -12,9 +12,9 @@ This document describes the deployment implemented by `infra/main.bicep` and the
 - A user-assigned managed identity named `mm-ghshr-uks-prod-id`
 - A Key Vault named `mm-ghshr-uks-prod-kv`
 - A storage account with Table Storage and a private data-protection blob container
-- A custom VMSS operator role and a VM Scale Set named `mm-ghshr-uks-prod-vmss`
+- When a runner image is supplied, a custom VMSS operator role and a VM Scale Set named `mm-ghshr-uks-prod-vmss`
 
-The template uses `uksouth` and the App Service plan defaults to the `B2` SKU. It always enables Table Storage and VMSS integration. The VMSS starts at zero capacity. Supply `vmssImageId`, `vmssSubnetId`, and `vmssAdminSshPublicKey` for the VMSS to provision valid runner instances.
+The template uses `uksouth` and the App Service plan defaults to the `B2` SKU. It always enables Table Storage and VMSS integration. Leave `vmssImageId` empty or whitespace to skip the VMSS, its custom role, and its role assignment. The control plane still targets the VMSS, so runner capacity operations cannot succeed until it exists. To provision it, supply `vmssImageId`, `vmssSubnetId`, and `vmssAdminSshPublicKey`; it starts at zero capacity.
 
 The control-plane resources are deployed in the generated resource group. The template does not expose resource names or location parameters; names and region are fixed in `infra/main.bicep`.
 
@@ -69,7 +69,7 @@ az deployment sub what-if \
   --parameters infra/main.bicepparam
 ```
 
-Subscription deployment stacks can detach resources that are no longer managed. Review the stack and resource list before updating or deleting it.
+With `detachAll`, omitting a previously managed VMSS and its roles detaches them from the stack rather than deleting them. Review the stack and resource list before updating or deleting it.
 
 ## GitHub Actions deployment
 

@@ -125,6 +125,7 @@ module controlPlane 'control-plane.bicep' = {
     githubRunnerGroupId: githubRunnerGroupId
     runnerLabel: runnerLabel
     imageWorkloadClientId: imageWorkloadClientId
+    deployVmss: deployVmss
     vmssName: '${name}-vmss'
     vmssCustomRoleDefinitionId: vmssRole.id
     storageAccountName: storageAccountName

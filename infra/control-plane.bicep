@@ -37,6 +37,7 @@ param githubRunnerGroupId int
 param runnerLabel string = 'linux-dotnet'
 param imageWorkloadClientId string
 
+param deployVmss bool = true
 param vmssName string = ''
 param vmssCustomRoleDefinitionId string = ''
 
@@ -205,7 +206,7 @@ module vaultAccess 'vault-access.bicep' = {
   ]
 }
 
-module vmssAccess 'vmss-access.bicep' = {
+module vmssAccess 'vmss-access.bicep' = if (deployVmss) {
   name: '${deployment().name}-vmss'
   scope: resourceGroup(resourceGroup().name)
   params: {
