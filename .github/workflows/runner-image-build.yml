@@ -417,21 +417,50 @@ jobs:
           build_failure="Azure Image Builder did not complete successfully."
           if ! az rest --method put --url "$template_url" --body "@$template_file" --only-show-errors >/dev/null; then
             build_failure="Azure Image Builder template creation failed."
-          elif ! az rest --method post --url "$template_run_url" --only-show-errors >/dev/null; then
-            build_failure="Azure Image Builder failed to start."
           else
-            state="Creating"
+            build_failure=""
+            provisioning_state="Creating"
             for attempt in $(seq 1 60); do
-              sleep 30
-              state="$(az rest --method get --url "$template_url" --query 'properties.lastRunStatus.runState' --output tsv --only-show-errors || true)"
-              case "$state" in
-                Succeeded) build_failure=""; break ;;
+              sleep 10
+              provisioning_state="$(az rest \
+                --method get \
+                --url "$template_url" \
+                --query 'properties.provisioningState' \
+                --output tsv \
+                --only-show-errors || true)"
+              case "$provisioning_state" in
+                Succeeded) break ;;
                 Failed|Canceled)
-                  build_failure="Azure Image Builder finished with state '$state'."
+                  build_failure="Azure Image Builder template provisioning finished with state '$provisioning_state'."
                   break
                   ;;
               esac
             done
+            if [[ -n "$build_failure" ]]; then
+              report_result false "$build_failure"
+              exit 1
+            fi
+            if [[ "$provisioning_state" != Succeeded ]]; then
+              report_result false "Azure Image Builder template provisioning did not complete within the timeout."
+              exit 1
+            fi
+            if ! az rest --method post --url "$template_run_url" --only-show-errors >/dev/null; then
+              build_failure="Azure Image Builder failed to start."
+            else
+              build_failure="Azure Image Builder did not complete successfully."
+              state="Creating"
+              for attempt in $(seq 1 60); do
+                sleep 30
+                state="$(az rest --method get --url "$template_url" --query 'properties.lastRunStatus.runState' --output tsv --only-show-errors || true)"
+                case "$state" in
+                  Succeeded) build_failure=""; break ;;
+                  Failed|Canceled)
+                    build_failure="Azure Image Builder finished with state '$state'."
+                    break
+                    ;;
+                esac
+              done
+            fi
             if [[ -n "$build_failure" ]]; then
               report_result false "$build_failure"
               exit 1
