@@ -83,7 +83,8 @@ resource vmssRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   }
 }
 
-module runnerVmss 'runner-vmss.bicep' = if (empty(vmssImageId) == false || vmssImageId != ' ') {
+var deployVmss = !empty(trim(vmssImageId))
+module runnerVmss 'runner-vmss.bicep' = if (deployVmss) {
   name: guid(deployment().name, name, 'runner-vmss')
   scope: rg
   params: {
@@ -137,8 +138,10 @@ output appUrl string = controlPlane.outputs.appUrl
 output workerUrl string = controlPlane.outputs.workerUrl
 output tableStorageAccountName string = controlPlane.outputs.tableStorageAccountName
 output tableStorageEndpoint string = controlPlane.outputs.tableStorageEndpoint
-output createdVmssId string = runnerVmss!.outputs.id
-output createdVmssPrincipalId string = runnerVmss!.outputs.principalId
+// output createdVmssId string = runnerVmss!.outputs.id
+// output createdVmssPrincipalId string = runnerVmss!.outputs.principalId
 output resourceGroupName string = rg.name
 output webAppName string = controlPlane.outputs.webAppName
 output workerAppName string = controlPlane.outputs.workerAppName
+output createdVmssId string = deployVmss ? runnerVmss!.outputs.id : ''
+output createdVmssPrincipalId string = deployVmss ? runnerVmss!.outputs.principalId : ''
