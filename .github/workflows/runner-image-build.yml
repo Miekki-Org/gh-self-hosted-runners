@@ -218,6 +218,7 @@ jobs:
           }
 
           case "$ubuntu_release" in
+            26.04) source_offer="ubuntu-26_04-lts"; source_sku="server" ;;
             24.04) source_offer="ubuntu-24_04-lts"; source_sku="server" ;;
             22.04) source_offer="0001-com-ubuntu-server-jammy"; source_sku="22_04-lts-gen2" ;;
             *)
