@@ -156,10 +156,10 @@ jobs:
         id: build
         env:
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          AZURE_IMAGE_BUILDER_RESOURCE_GROUP: ${{ vars.AZURE_IMAGE_BUILDER_RESOURCE_GROUP }}
-          AZURE_IMAGE_BUILDER_IDENTITY_ID: ${{ vars.AZURE_IMAGE_BUILDER_IDENTITY_ID }}
-          AZURE_IMAGE_BUILDER_LOCATION: ${{ vars.AZURE_IMAGE_BUILDER_LOCATION }}
-          AZURE_IMAGE_GALLERY_IMAGE_ID: ${{ vars.AZURE_IMAGE_GALLERY_IMAGE_ID }}
+          AZURE_IMAGE_BUILDER_RESOURCE_GROUP: "mm-ghshr-uks-prod-rg" #${{ vars.AZURE_IMAGE_BUILDER_RESOURCE_GROUP }}
+          AZURE_IMAGE_BUILDER_IDENTITY_NAME: "mm-ghshr-uks-prod-id"
+          AZURE_IMAGE_BUILDER_LOCATION: "uksouth" #${{ vars.AZURE_IMAGE_BUILDER_LOCATION }}
+          AZURE_IMAGE_GALLERY_NAME: "mm-ghshr-uks-prod-gallery"
           AZURE_IMAGE_API_URL: ${{ needs.register.outputs.api_url }}
           RUNNER_IMAGE_API_SCOPE: ${{ secrets.RUNNER_IMAGE_API_SCOPE }}
           BUILD_ID: ${{ needs.register.outputs.build_id }}
@@ -181,9 +181,9 @@ jobs:
           for name in \
             AZURE_SUBSCRIPTION_ID \
             AZURE_IMAGE_BUILDER_RESOURCE_GROUP \
-            AZURE_IMAGE_BUILDER_IDENTITY_ID \
+            AZURE_IMAGE_BUILDER_IDENTITY_NAME \
             AZURE_IMAGE_BUILDER_LOCATION \
-            AZURE_IMAGE_GALLERY_IMAGE_ID \
+            AZURE_IMAGE_GALLERY_NAME \
             AZURE_IMAGE_API_URL \
             RUNNER_IMAGE_API_SCOPE \
             BUILD_ID \
@@ -196,14 +196,18 @@ jobs:
             echo "::error::The registered manifest digest is invalid."
             exit 1
           fi
-          if [[ ! "$AZURE_IMAGE_GALLERY_IMAGE_ID" =~ ^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Compute/galleries/[^/]+/images/[^/]+$ ]]; then
-            echo "::error::AZURE_IMAGE_GALLERY_IMAGE_ID must be an Azure Compute Gallery image resource ID."
-            exit 1
-          fi
           if [[ ! "$AZURE_IMAGE_API_URL" =~ ^https://[^/]+$ ]]; then
             echo "::error::AZURE_IMAGE_API_URL must be an HTTPS control-plane origin."
             exit 1
           fi
+
+          AZURE_IMAGE_BUILDER_IDENTITY_ID="$(az identity show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --name "$AZURE_IMAGE_BUILDER_IDENTITY_NAME" \
+            --query id \
+            --output tsv)"
+          require_nonempty AZURE_IMAGE_BUILDER_IDENTITY_ID
 
           ubuntu_release="$(jq -er '.ubuntuRelease' <<< "$REQUEST_JSON")"
           runner_version="$(jq -er '.runnerVersion' <<< "$REQUEST_JSON")"
@@ -222,10 +226,52 @@ jobs:
               ;;
           esac
 
+          gallery_image_name="runner-ubuntu-${ubuntu_release//./-}"
+          if ! az sig show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+            --only-show-errors >/dev/null 2>&1; then
+            az sig create \
+              --subscription "$AZURE_SUBSCRIPTION_ID" \
+              --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+              --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+              --location "$AZURE_IMAGE_BUILDER_LOCATION" \
+              --only-show-errors >/dev/null
+          fi
+
+          if ! az sig image-definition show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+            --gallery-image-definition "$gallery_image_name" \
+            --only-show-errors >/dev/null 2>&1; then
+            az sig image-definition create \
+              --subscription "$AZURE_SUBSCRIPTION_ID" \
+              --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+              --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+              --gallery-image-definition "$gallery_image_name" \
+              --publisher Miekki \
+              --offer GitHubRunner \
+              --sku "Ubuntu-${ubuntu_release//./-}" \
+              --os-type Linux \
+              --hyper-v-generation V2 \
+              --architecture x64 \
+              --only-show-errors >/dev/null
+          fi
+
+          gallery_image_id="$(az sig image-definition show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+            --gallery-image-definition "$gallery_image_name" \
+            --query id \
+            --output tsv)"
+          require_nonempty gallery_image_id
+
           image_version="runner-$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}"
           template_name="runner-${BUILD_ID//[^a-zA-Z0-9-]/-}"
           template_url="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_IMAGE_BUILDER_RESOURCE_GROUP/providers/Microsoft.VirtualMachineImages/imageTemplates/$template_name?api-version=2022-02-14"
-          gallery_image_id="$AZURE_IMAGE_GALLERY_IMAGE_ID"
           gallery_version_id=""
 
           request_file="$RUNNER_TEMP/runner-image-request.json"
