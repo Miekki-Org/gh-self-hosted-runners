@@ -61,7 +61,7 @@ Configure these GitHub `production` environment variables before enabling or dis
 - `AZURE_RESOURCE_GROUP` is fixed to `mm-ghshr-uks-prod-rg`, and `AZURE_WEBAPP_NAME` is fixed to `mm-ghshr-uks-prod-app`.
 - `RUNNER_IMAGE_API_SCOPE` for the control-plane API's v2 `/.default` scope.
 - Azure Image Builder uses the `mm-ghshr-uks-prod-id` user-assigned identity in `mm-ghshr-uks-prod-rg`; its resource ID is resolved by name at runtime.
-- The workflow uses `mm-ghshr-uks-prod-gallery` and creates the gallery and a per-Ubuntu-release image definition when they do not exist.
+- The workflow uses `mm_ghshr_uks_prod_gallery` and creates the gallery and a per-Ubuntu-release image definition when they do not exist.
 
 The workflow runs only on `main` and uses the protected `production` environment. The registration job validates the exact named running App Service and its HTTPS hostname, then the dependent build job uses the same validated URL. Azure Image Builder receives only the resolved request and publishes a version to the per-release gallery image definition. Its customizer installs the exact package and .NET SDK versions, verifies the pinned Runner archive SHA-256 checksum before extraction, and tags the template with the build ID and manifest digest. The workflow polls the template until completion, reports the immutable gallery artifact ID and inventory to the control plane, reports failures through the same callback, and removes the temporary image template in all cases. The app-only workload token is used only for registration and result reporting; it need not be an operator. See [deployment and identity setup](runner-deployment.md) for federation, permission scopes, and isolated verification.
 

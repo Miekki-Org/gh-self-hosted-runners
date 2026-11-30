@@ -159,7 +159,7 @@ jobs:
           AZURE_IMAGE_BUILDER_RESOURCE_GROUP: "mm-ghshr-uks-prod-rg" #${{ vars.AZURE_IMAGE_BUILDER_RESOURCE_GROUP }}
           AZURE_IMAGE_BUILDER_IDENTITY_NAME: "mm-ghshr-uks-prod-id"
           AZURE_IMAGE_BUILDER_LOCATION: "uksouth" #${{ vars.AZURE_IMAGE_BUILDER_LOCATION }}
-          AZURE_IMAGE_GALLERY_NAME: "mm-ghshr-uks-prod-gallery"
+          AZURE_IMAGE_GALLERY_NAME: "mm_ghshr_uks_prod_gallery"
           AZURE_IMAGE_API_URL: ${{ needs.register.outputs.api_url }}
           RUNNER_IMAGE_API_SCOPE: ${{ secrets.RUNNER_IMAGE_API_SCOPE }}
           BUILD_ID: ${{ needs.register.outputs.build_id }}
@@ -198,6 +198,11 @@ jobs:
           fi
           if [[ ! "$AZURE_IMAGE_API_URL" =~ ^https://[^/]+$ ]]; then
             echo "::error::AZURE_IMAGE_API_URL must be an HTTPS control-plane origin."
+            exit 1
+          fi
+          if [[ ! "$AZURE_IMAGE_GALLERY_NAME" =~ ^[a-zA-Z0-9]+([_.][a-zA-Z0-9]+)*$ ||
+                ${#AZURE_IMAGE_GALLERY_NAME} -gt 80 ]]; then
+            echo "::error::AZURE_IMAGE_GALLERY_NAME must contain only alphanumeric characters, underscores, and periods, with separators only in the middle, and be at most 80 characters."
             exit 1
           fi
 
