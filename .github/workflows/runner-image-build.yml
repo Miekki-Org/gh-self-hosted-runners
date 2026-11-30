@@ -277,7 +277,7 @@ jobs:
           require_nonempty gallery_image_id
 
           image_version="runner-$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}"
-          template_name="runner-${BUILD_ID//[^a-zA-Z0-9-]/-}"
+          template_name="runner-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           template_url="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_IMAGE_BUILDER_RESOURCE_GROUP/providers/Microsoft.VirtualMachineImages/imageTemplates/$template_name?api-version=2022-02-14"
           gallery_version_id=""
 
