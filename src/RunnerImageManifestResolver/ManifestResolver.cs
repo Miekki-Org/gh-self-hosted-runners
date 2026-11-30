@@ -17,6 +17,8 @@ public static partial class ManifestResolver
     private const string UbuntuReleasesUrl = "https://changelogs.ubuntu.com/meta-release-lts";
     private const string DotNetReleaseIndexUrl =
         "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json";
+    private const string DotNetReleaseIndexFallbackUrl =
+        "https://dotnetcli.azureedge.net/dotnet/release-metadata/releases-index.json";
     private const string RunnerReleaseUrl = "https://api.github.com/repos/actions/runner/releases/latest";
 
     public static JsonSerializerOptions JsonOptions { get; } = new(JsonSerializerDefaults.Web);
@@ -42,7 +44,8 @@ public static partial class ManifestResolver
             metadataDirectory,
             "dotnet",
             DotNetReleaseIndexUrl,
-            cancellationToken);
+            cancellationToken,
+            DotNetReleaseIndexFallbackUrl);
         var (ubuntuRelease, ubuntuCodename) = ResolveUbuntu(root.GetProperty("ubuntu"), ubuntuMetadata);
         var dotNetSdks = ResolveDotNetSdks(root.GetProperty("dotNetSdks"), dotNetMetadata);
         var packages = await ResolvePackagesAsync(
@@ -130,10 +133,11 @@ public static partial class ManifestResolver
         string? metadataDirectory,
         string name,
         string url,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        params string[] fallbackUrls)
     {
         var content = metadataDirectory is null
-            ? await GetStringAsync(client, url, cancellationToken)
+            ? await GetStringAsync(client, url, cancellationToken, fallbackUrls)
             : await ReadFixtureAsync(metadataDirectory, name, cancellationToken);
         return JsonDocument.Parse(content);
     }
@@ -564,19 +568,29 @@ public static partial class ManifestResolver
         return await File.ReadAllTextAsync(Path.Combine(directory, $"{name}.json"), cancellationToken);
     }
 
-    private static async Task<string> GetStringAsync(
+    internal static async Task<string> GetStringAsync(
         HttpClient client,
         string url,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        params string[] fallbackUrls)
     {
-        using var response = await client.GetAsync(url, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        var urls = new[] { url }.Concat(fallbackUrls).ToArray();
+        for (var index = 0; index < urls.Length; index++)
         {
-            throw new HttpRequestException(
-                $"Metadata request to {url} returned HTTP {(int)response.StatusCode}.");
+            using var response = await client.GetAsync(urls[index], cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadAsStringAsync(cancellationToken);
+            }
+
+            if (response.StatusCode != System.Net.HttpStatusCode.Forbidden || index == urls.Length - 1)
+            {
+                throw new HttpRequestException(
+                    $"Metadata request to {urls[index]} returned HTTP {(int)response.StatusCode}.");
+            }
         }
 
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        throw new InvalidOperationException("No metadata URLs were configured.");
     }
 
     [GeneratedRegex(@"^(\d{2}\.04)(?:\.\d+)?(?: LTS)?$", RegexOptions.CultureInvariant)]

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net;
 using RunnerImageManifestResolver;
 
 namespace RunnerControlPlane.Tests;
@@ -148,6 +149,27 @@ public sealed class RunnerImageResolverCliTests
     }
 
     [Fact]
+    public async Task MetadataRequestFallsBackToCdnWhenBlobEndpointReturnsForbidden()
+    {
+        var requestedUrls = new List<string>();
+        using var client = new HttpClient(new StubHttpMessageHandler(requestedUrls));
+
+        var content = await ManifestResolver.GetStringAsync(
+            client,
+            "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json",
+            CancellationToken.None,
+            "https://dotnetcli.azureedge.net/dotnet/release-metadata/releases-index.json");
+
+        Assert.Equal("{\"source\":\"cdn\"}", content);
+        Assert.Equal(
+            [
+                "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json",
+                "https://dotnetcli.azureedge.net/dotnet/release-metadata/releases-index.json"
+            ],
+            requestedUrls);
+    }
+
+    [Fact]
     public async Task AptMirrorListSourceResolvesOnlyWhenEveryMirrorIsApproved()
     {
         var mirrorListPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.txt");
@@ -238,5 +260,22 @@ public sealed class RunnerImageResolverCliTests
         }
 
         return target;
+    }
+
+    private sealed class StubHttpMessageHandler(List<string> requestedUrls) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            requestedUrls.Add(request.RequestUri!.ToString());
+            var response = requestedUrls.Count == 1
+                ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"source\":\"cdn\"}")
+                };
+            return Task.FromResult(response);
+        }
     }
 }
