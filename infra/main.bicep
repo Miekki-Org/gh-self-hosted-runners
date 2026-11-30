@@ -58,7 +58,22 @@ resource rg 'Microsoft.Resources/resourceGroups@2021-04-01' = {
   location: location
 }
 
-resource vmssRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+var deployVmss = !empty(trim(vmssImageId))
+module runnerVmss 'runner-vmss.bicep' = if (deployVmss) {
+  name: guid(deployment().name, name, 'runner-vmss')
+  scope: rg
+  params: {
+    name: '${name}-vmss'
+    location: location
+    vmSize: vmssVmSize
+    imageId: vmssImageId
+    subnetId: vmssSubnetId
+    adminUsername: vmssAdminUsername
+    adminSshPublicKey: vmssAdminSshPublicKey
+  }
+}
+
+resource vmssRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (deployVmss) {
   name: guid(rg.id, 'runner-vmss-control-plane')
   properties: {
     roleName: '${name}-${take(uniqueString(subscription().id), 8)}-vmss-operator'
@@ -80,21 +95,6 @@ resource vmssRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
         notDataActions: []
       }
     ]
-  }
-}
-
-var deployVmss = !empty(trim(vmssImageId))
-module runnerVmss 'runner-vmss.bicep' = if (deployVmss) {
-  name: guid(deployment().name, name, 'runner-vmss')
-  scope: rg
-  params: {
-    name: '${name}-vmss'
-    location: location
-    vmSize: vmssVmSize
-    imageId: vmssImageId
-    subnetId: vmssSubnetId
-    adminUsername: vmssAdminUsername
-    adminSshPublicKey: vmssAdminSshPublicKey
   }
 }
 
