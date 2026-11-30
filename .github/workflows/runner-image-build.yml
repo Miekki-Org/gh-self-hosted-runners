@@ -332,7 +332,7 @@ jobs:
               "apt-get install -y --no-install-recommends ca-certificates curl jq tar",
               ($packages | to_entries[] | "apt-get install -y --no-install-recommends " + .key + "=" + .value),
               "mkdir -p /opt/dotnet",
-              ($sdks[] | "curl --fail --location --proto =https --output /tmp/dotnet-install.sh https://dot.net/v1/dotnet-install.sh && bash /tmp/dotnet-install.sh --version " + . + " --install-dir /opt/dotnet --no-path && rm /tmp/dotnet-install.sh"),
+              ($sdks[] | "sdk_archive=/tmp/dotnet-sdk-" + . + ".tar.gz && curl --fail --location --proto =https --output \"$sdk_archive\" https://dotnetcli.azureedge.net/dotnet/Sdk/" + . + "/dotnet-sdk-" + . + "-linux-x64.tar.gz && tar --extract --gzip --file \"$sdk_archive\" --directory /opt/dotnet && rm \"$sdk_archive\""),
               "archive=/tmp/actions-runner-linux-x64-" + $runner_version + ".tar.gz",
               "curl --fail --location --proto =https --output \"$archive\" https://github.com/actions/runner/releases/download/v" + $runner_version + "/actions-runner-linux-x64-" + $runner_version + ".tar.gz",
               "printf \u0027" + $runner_sha256 + "  %s\\n\u0027 \"$archive\" | sha256sum --check --status",
@@ -438,11 +438,22 @@ jobs:
           }
           trap cleanup EXIT
 
+          provider_namespace="Microsoft.VirtualMachineImages"
           if ! az provider register \
-            --namespace Microsoft.VirtualMachineImages \
+            --namespace "$provider_namespace" \
             --wait \
             --only-show-errors; then
-            report_result false "Azure subscription provider Microsoft.VirtualMachineImages registration failed."
+            report_result false "Azure subscription provider $provider_namespace registration failed."
+            exit 1
+          fi
+          provider_state="$(az provider show \
+            --namespace "$provider_namespace" \
+            --query registrationState \
+            --output tsv \
+            --only-show-errors || true)"
+          if [[ "$provider_state" != Registered ]]; then
+            report_result false \
+              "Azure subscription provider $provider_namespace is not registered (state: ${provider_state:-unknown})."
             exit 1
           fi
 
