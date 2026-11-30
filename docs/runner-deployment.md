@@ -122,7 +122,7 @@ The image workload must obtain an app-only token for `api://<api-client-id>/.def
 
 The managed identity is granted storage-table and blob access, Key Vault secret access, and the data-protection key permissions by the template. The VMSS custom role is assigned to the app identity at the VMSS scope.
 
-The GitHub OIDC identity needs permissions to deploy and update the subscription, register subscription resource providers (including `Microsoft.VirtualMachineImages`), resource group, App Services, storage, Key Vault, role assignments, and VMSS resources used by the template.
+The GitHub OIDC identity needs permissions to deploy and update the subscription, register subscription resource providers (including `Microsoft.VirtualMachineImages`), resource group, App Services, storage, Key Vault, role assignments, and VMSS resources used by the template. It also needs to create role assignments on the image gallery so the Image Builder managed identity can publish gallery artifacts.
 
 ## Validation
 

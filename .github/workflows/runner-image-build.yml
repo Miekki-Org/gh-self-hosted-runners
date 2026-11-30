@@ -213,6 +213,13 @@ jobs:
             --query id \
             --output tsv)"
           require_nonempty AZURE_IMAGE_BUILDER_IDENTITY_ID
+          AZURE_IMAGE_BUILDER_IDENTITY_PRINCIPAL_ID="$(az identity show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --name "$AZURE_IMAGE_BUILDER_IDENTITY_NAME" \
+            --query principalId \
+            --output tsv)"
+          require_nonempty AZURE_IMAGE_BUILDER_IDENTITY_PRINCIPAL_ID
 
           ubuntu_release="$(jq -er '.ubuntuRelease' <<< "$REQUEST_JSON")"
           runner_version="$(jq -er '.runnerVersion' <<< "$REQUEST_JSON")"
@@ -244,6 +251,29 @@ jobs:
               --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
               --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
               --location "$AZURE_IMAGE_BUILDER_LOCATION" \
+              --only-show-errors >/dev/null
+          fi
+
+          gallery_id="$(az sig show \
+            --subscription "$AZURE_SUBSCRIPTION_ID" \
+            --resource-group "$AZURE_IMAGE_BUILDER_RESOURCE_GROUP" \
+            --gallery-name "$AZURE_IMAGE_GALLERY_NAME" \
+            --query id \
+            --output tsv)"
+          require_nonempty gallery_id
+          gallery_role="Compute Gallery Artifacts Publisher"
+          gallery_role_assignment_id="$(az role assignment list \
+            --assignee-object-id "$AZURE_IMAGE_BUILDER_IDENTITY_PRINCIPAL_ID" \
+            --scope "$gallery_id" \
+            --role "$gallery_role" \
+            --query '[0].id' \
+            --output tsv)"
+          if [[ -z "$gallery_role_assignment_id" ]]; then
+            az role assignment create \
+              --assignee-object-id "$AZURE_IMAGE_BUILDER_IDENTITY_PRINCIPAL_ID" \
+              --assignee-principal-type ServicePrincipal \
+              --role "$gallery_role" \
+              --scope "$gallery_id" \
               --only-show-errors >/dev/null
           fi
 
@@ -431,7 +461,17 @@ jobs:
               case "$provisioning_state" in
                 Succeeded) break ;;
                 Failed|Canceled)
-                  build_failure="Azure Image Builder template provisioning finished with state '$provisioning_state'."
+                  provisioning_error="$(az rest \
+                    --method get \
+                    --url "$template_url" \
+                    --query 'properties.provisioningError.message' \
+                    --output tsv \
+                    --only-show-errors || true)"
+                  if [[ -n "$provisioning_error" ]]; then
+                    build_failure="Azure Image Builder template provisioning finished with state '$provisioning_state': $provisioning_error"
+                  else
+                    build_failure="Azure Image Builder template provisioning finished with state '$provisioning_state'."
+                  fi
                   break
                   ;;
               esac
