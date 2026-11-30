@@ -22,6 +22,8 @@ jobs:
         run: sudo apt-get update
 
       - name: Resolve approved versions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: >
           dotnet run
           --project src/RunnerImageManifestResolver/RunnerImageManifestResolver.csproj

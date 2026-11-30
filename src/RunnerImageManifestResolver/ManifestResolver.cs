@@ -81,6 +81,12 @@ public static partial class ManifestResolver
         client.DefaultRequestHeaders.UserAgent.Add(
             new ProductInfoHeaderValue("gh-self-hosted-runners-image-resolver", "1.0"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        var githubToken = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
+        if (!string.IsNullOrWhiteSpace(githubToken))
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", githubToken);
+        }
+
         return client;
     }
 
