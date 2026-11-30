@@ -83,7 +83,7 @@ resource vmssRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   }
 }
 
-module runnerVmss 'runner-vmss.bicep' = if (empty(vmssImageId) == false && empty(vmssSubnetId) == false) {
+module runnerVmss 'runner-vmss.bicep' = if (empty(vmssImageId) == false || vmssImageId != ' ') {
   name: guid(deployment().name, name, 'runner-vmss')
   scope: rg
   params: {
